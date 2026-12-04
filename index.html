@@ -170,6 +170,11 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
 @media (max-width:900px){.updgrid{grid-template-columns:1fr}}
 .rephead{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:26px 0 12px}
 .rephead .big{font-size:24px}
+.evcard{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:4px 22px}
+.evsec h4{font-family:var(--disp);font-size:17px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:var(--gold);margin:8px 0 4px}
+.evsec p{margin:0 0 6px;color:#dfe3ea;line-height:1.6;font-size:14px}
+.evsec b{color:var(--text)}
+.evcard>.hint{grid-column:1/-1}
 #err{display:none;position:fixed;bottom:12px;left:12px;right:12px;background:#3b0d0d;color:#fecaca;padding:10px 14px;border-radius:10px;z-index:99;font:12px ui-monospace,monospace}
 </style>
 </head>
@@ -335,11 +340,21 @@ function gameInfo(g){
   const auto=has&&Math.abs(margin)>=S.blowMargin, blow=g.blowout==='yes'?true:g.blowout==='no'?false:auto;
   return {us,margin,has,auto,blow,forced:g.blowout==='yes'||g.blowout==='no',w:blow?Math.max(+S.blowWeight,.001):1};
 }
+const EVAL_KEYS=['imp','impRaw','impTier','comp','prof','dims','evalPer','evalVsAvg','evalShare'];
 function analyze(){
+  const real=analyzePass(false);
+  if(!real.nBlow)return real;
+  const realBy={};real.A.forEach(p=>realBy[p.num]=p);
+  const wt=analyzePass(true,realBy), byNum={};wt.A.forEach(p=>byNum[p.num]=p);
+  real.A.forEach(p=>{const w=byNum[p.num];if(!w)return;EVAL_KEYS.forEach(k=>p[k]=w[k]);p.evalWeighted=true});
+  real.P.forEach(p=>{if(!p.gp){const w=wt.P.find(x=>x.num===p.num);if(w){p.imp=w.imp;p.prof=w.prof}}});
+  return real;
+}
+function analyzePass(weighted,realBy){
   const G=state.games, byNum={};
   state.roster.forEach(r=>byNum[r.num]={...r,T:zero(),raw:zero(),gp:0,ngp:0,blowGp:0,log:[]});
   const GI=G.map(gameInfo);
-  G.forEach((g,gi)=>{const w=GI[gi].w;for(const [num,l0] of Object.entries(g.lines)){const p=byNum[num];if(!p)continue;const l={};K.forEach(k=>l[k]=+l0[k]||0);
+  G.forEach((g,gi)=>{const w=weighted?GI[gi].w:1;for(const [num,l0] of Object.entries(g.lines)){const p=byNum[num];if(!p)continue;const l={};K.forEach(k=>l[k]=+l0[k]||0);
     if(!K.some(k=>l[k]>0))continue;p.ngp++;p.gp+=w;if(GI[gi].blow)p.blowGp++;K.forEach(k=>{p.T[k]+=l[k]*w;p.raw[k]+=l[k]});
     p.log.push({g,gi,l,w,blow:GI[gi].blow,pts:ptsOf(l),gs:gmsc(l),fp:espn(l)})}});
   const P=Object.values(byNum), A=P.filter(p=>p.gp>0);
@@ -363,7 +378,7 @@ function analyze(){
     p.gsAvg=p.log.reduce((s,x)=>s+x.gs*x.w,0)/p.gp;
     p.fp=p.log.reduce((s,x)=>s+x.fp*x.w,0)/p.gp;
     p.yfp=p.log.reduce((s,x)=>s+yahoo(x.l)*x.w,0)/p.gp;
-    p.rawD=derive(p.raw);
+    p.rawD=derive(p.raw);p.evalPer=null;
     p.share={};
   });
   // minutes-based or fallback PER/usage
@@ -392,13 +407,15 @@ function analyze(){
   const M={pts:mxPG('pts'),reb:mxPG('reb'),ast:mxPG('ast'),oreb:mxPG('oreb'),blk:mxPG('blk'),stl:mxPG('stl')};
   A.forEach(p=>{p.dims={sc:p.pts/p.gp/M.pts,pm:p.T.ast/p.gp/M.ast,rb:p.reb/p.gp/M.reb,or:p.T.oreb/p.gp/M.oreb,rim:p.T.blk/p.gp/M.blk,stl:p.T.stl/p.gp/M.stl,
     three:fin(p.tpar)?p.tpar:.3,eff:fin(p.ts)?clamp((p.ts-.40)/.30):.5,ft:fin(p.ftr)?clamp(p.ftr/.6):.2,sec:fin(p.tovPct)?1-clamp(p.tovPct/.35):.5}});
-  const ctx={A,TT,t,nG,nGames,nBlow,GI,minutesMode,tmPPP,ptsPerFg};
+  const ctx={A,TT,t,nG,nGames,nBlow,GI,minutesMode,tmPPP,ptsPerFg,realBy:realBy||null};
+  A.forEach(p=>{p.evalVsAvg=p.vsAvg;p.evalShare={...p.share}});
   assignComps(A);A.forEach(p=>{p.prof=profile(p,ctx)});
   P.forEach(p=>{if(!p.gp){p.imp=0;p.prof={role:'Yet to debut',blurb:`${esc(first(p.name))} hasn't logged a game yet. Add a box score that includes him in the Data tab and his profile, comp and importance score fill in automatically.`,best:[],weak:null}}});
   const W=G.filter(g=>fin(g.oppPts)&&g.oppPts!==null);
   const gameTot=G.map(gameTotal);
   const rec={w:0,l:0};G.forEach((g,i)=>{if(g.oppPts!==null&&g.oppPts!==''&&fin(+g.oppPts)){if(gameTot[i]>+g.oppPts)rec.w++;else if(gameTot[i]<+g.oppPts)rec.l++}});
-  return {...ctx,P,gameTot,rec,W};
+  A.forEach(p=>{p.evalPer=p.per});
+  return {...ctx,P,gameTot,rec,W,weighted};
 }
 function derive(T){
   const pts=ptsOf(T), reb=T.oreb+T.dreb, sa=T.fga+.44*T.fta, poss=sa+T.tov;
@@ -444,6 +461,7 @@ const ROLE_DESC={
  'End of bench':'Limited action so far, so there is not much to read yet.'};
 function profile(p,ctx){
   const A=ctx.A, s=p.share, gp=p.gp, ppg=p.pts/gp, g=k=>p.T[k]/gp;
+  const D=(ctx.realBy&&ctx.realBy[p.num])||p, dg=k=>D.raw[k]/D.ngp, dppg=D.rawD.pts/D.ngp;
   const ranks=[...A].sort((a,b)=>b.pts-a.pts), ptsRank=ranks.indexOf(p)+1;
   const sa=p.T.fga+.44*p.T.fta;
   let role;
@@ -461,35 +479,35 @@ function profile(p,ctx){
   else role='Rotation piece';
   const arr=k=>A.map(x=>k(x));
   const strengths=[
-    {k:'scoring',ok:ppg>=4,sc:pctRank(ppg,arr(x=>x.pts/x.gp)),ph:'carries a real scoring load',ev:`${f1(ppg)} PPG`,chip:'Scoring'},
-    {k:'eff',ok:p.ts>=.55&&sa>=5,sc:pctRank(p.ts,arr(x=>fin(x.ts)?x.ts:0))+.05,ph:'scores efficiently',ev:`${pc(p.ts)} TS`,chip:'Efficiency'},
-    {k:'pm',ok:g('ast')>=2,sc:pctRank(g('ast'),arr(x=>x.T.ast/x.gp))+.05,ph:'sets up teammates',ev:`${f1(g('ast'))} APG`,chip:'Playmaking'},
-    {k:'sec',ok:p.poss/gp>=5&&p.tovPct<=.12,sc:.9,ph:'protects the ball',ev:`${pc(p.tovPct)} turnover rate`,chip:'Ball security'},
-    {k:'reb',ok:p.reb/gp>=4,sc:pctRank(p.reb/gp,arr(x=>x.reb/x.gp)),ph:'controls the glass',ev:`${f1(p.reb/gp)} RPG`,chip:'Rebounding'},
-    {k:'or',ok:g('oreb')>=2,sc:pctRank(g('oreb'),arr(x=>x.T.oreb/x.gp))+.02,ph:'creates second chances on the offensive glass',ev:`${f1(g('oreb'))} OREB`,chip:'Offensive boards'},
-    {k:'rim',ok:g('blk')>=1,sc:pctRank(g('blk'),arr(x=>x.T.blk/x.gp))+.08,ph:'protects the rim',ev:`${f1(g('blk'))} BPG`,chip:'Rim protection'},
-    {k:'stl',ok:g('stl')>=1.5,sc:pctRank(g('stl'),arr(x=>x.T.stl/x.gp))+.06,ph:'jumps passing lanes',ev:`${f1(g('stl'))} SPG`,chip:'Steals'},
+    {k:'scoring',ok:ppg>=4,sc:pctRank(ppg,arr(x=>x.pts/x.gp)),ph:'carries a real scoring load',ev:`${f1(dppg)} PPG`,chip:'Scoring'},
+    {k:'eff',ok:p.ts>=.55&&sa>=5,sc:pctRank(p.ts,arr(x=>fin(x.ts)?x.ts:0))+.05,ph:'scores efficiently',ev:`${pc(D.ts)} TS`,chip:'Efficiency'},
+    {k:'pm',ok:g('ast')>=2,sc:pctRank(g('ast'),arr(x=>x.T.ast/x.gp))+.05,ph:'sets up teammates',ev:`${f1(dg('ast'))} APG`,chip:'Playmaking'},
+    {k:'sec',ok:p.poss/gp>=5&&p.tovPct<=.12,sc:.9,ph:'protects the ball',ev:`${pc(D.tovPct)} turnover rate`,chip:'Ball security'},
+    {k:'reb',ok:p.reb/gp>=4,sc:pctRank(p.reb/gp,arr(x=>x.reb/x.gp)),ph:'controls the glass',ev:`${f1(D.rawD.reb/D.ngp)} RPG`,chip:'Rebounding'},
+    {k:'or',ok:g('oreb')>=2,sc:pctRank(g('oreb'),arr(x=>x.T.oreb/x.gp))+.02,ph:'creates second chances on the offensive glass',ev:`${f1(dg('oreb'))} OREB`,chip:'Offensive boards'},
+    {k:'rim',ok:g('blk')>=1,sc:pctRank(g('blk'),arr(x=>x.T.blk/x.gp))+.08,ph:'protects the rim',ev:`${f1(dg('blk'))} BPG`,chip:'Rim protection'},
+    {k:'stl',ok:g('stl')>=1.5,sc:pctRank(g('stl'),arr(x=>x.T.stl/x.gp))+.06,ph:'jumps passing lanes',ev:`${f1(dg('stl'))} SPG`,chip:'Steals'},
     {k:'three',ok:g('tpm')>=1&&p.tpp>=.33&&p.T.tpa>=3,sc:pctRank(g('tpm'),arr(x=>x.T.tpm/x.gp)),ph:'spaces the floor from three',ev:`${p.raw.tpm}-${p.raw.tpa} 3PT`,chip:'Shooting'},
-    {k:'line',ok:p.T.fta>=4*gp||(p.ftr>=.5&&p.T.fta>=4),sc:pctRank(p.T.fta/gp,arr(x=>x.T.fta/x.gp)),ph:'gets to the free-throw line',ev:`${f1(g('fta'))} FTA per game`,chip:'Foul drawing'},
+    {k:'line',ok:p.T.fta>=4*gp||(p.ftr>=.5&&p.T.fta>=4),sc:pctRank(p.T.fta/gp,arr(x=>x.T.fta/x.gp)),ph:'gets to the free-throw line',ev:`${f1(dg('fta'))} FTA per game`,chip:'Foul drawing'},
     {k:'fin',ok:p.twop>=.65&&(p.T.fga-p.T.tpa)>=4,sc:pctRank(p.twop,arr(x=>fin(x.twop)?x.twop:0)),ph:'finishes inside the arc',ev:`${p.raw.fgm-p.raw.tpm}-${p.raw.fga-p.raw.tpa} on twos`,chip:'Finishing'},
   ].filter(x=>x.ok).sort((a,b)=>b.sc-a.sc);
   const weak=[
-    {ok:p.tovPct>=.25&&g('tov')>=2,sev:p.tovPct,txt:`cutting down turnovers (${f1(g('tov'))} per game, ${pc(p.tovPct)} of his possessions)`,chip:'Turnovers'},
-    {ok:p.ts<.45&&sa>=5,sev:.5-p.ts,txt:`shooting efficiency (${pc(p.ts)} true shooting)`,chip:'Efficiency'},
+    {ok:p.tovPct>=.25&&g('tov')>=2,sev:p.tovPct,txt:`cutting down turnovers (${f1(dg('tov'))} per game, ${pc(D.tovPct)} of his possessions)`,chip:'Turnovers'},
+    {ok:p.ts<.45&&sa>=5,sev:.5-p.ts,txt:`shooting efficiency (${pc(D.ts)} true shooting)`,chip:'Efficiency'},
     {ok:p.tpp<.25&&p.T.tpa>=5,sev:.3-p.tpp,txt:`three-point accuracy (${p.raw.tpm}-${p.raw.tpa})`,chip:'3PT accuracy'},
     {ok:p.ftp<.6&&p.T.fta>=4,sev:.6-p.ftp,txt:`free throws (${p.raw.ftm}-${p.raw.fta})`,chip:'Free throws'},
   ].filter(x=>x.ok).sort((a,b)=>b.sev-a.sev)[0]||null;
   const best=strengths.slice(0,2);
   const nm=esc(first(p.name)), size=p.h?hStr(p.h)+' ':'', cls=CLS[p.cls]?CLS[p.cls]+' ':'';
   let blurb;
-  if(role==='End of bench')blurb=`${nm} is a ${size}${cls}who has seen limited action so far (${f1(p.poss/gp)} possessions used per game). `+(best.length?`In his minutes he ${best[0].ph} (${best[0].ev}).`:'Not enough of a sample to call out a strength yet.');
+  if(role==='End of bench')blurb=`${nm} is a ${size}${cls}who has seen limited action so far (${f1(D.poss/D.ngp)} possessions used per game). `+(best.length?`In his minutes he ${best[0].ph} (${best[0].ev}).`:'Not enough of a sample to call out a strength yet.');
   else{
     const art=/^[AEIOU]/.test(size||cls||role)?'an':'a';
     blurb=`${nm} is ${art} ${size}${cls}<b>${role.toLowerCase()}</b> who `+(best.length?best.map(b=>b.ph).join(' and ')+` (${best.map(b=>b.ev).join(', ')}). `:'does a bit of everything without one standout skill yet. ')+
       ROLE_DESC[role]+(weak?` Biggest growth area: ${weak.txt}.`:'');
   }
   if(p.ngp<3)blurb+=` <span class="hint">Based on ${p.ngp} game${p.ngp>1?'s':''}.</span>`;
-  if(p.blowGp)blurb+=` <span class="hint">${p.blowGp} of his ${p.ngp} games ${p.blowGp>1?'were blowouts':'was a blowout'} and count${p.blowGp>1?'':'s'} ${Math.round((state.settings||DEF_SETTINGS).blowWeight*100)}% here.</span>`;
+  if(p.blowGp)blurb+=` <span class="hint">${p.blowGp} of his ${p.ngp} games ${p.blowGp>1?'were blowouts':'was a blowout'}, counted at ${Math.round((state.settings||DEF_SETTINGS).blowWeight*100)}% in this evaluation (his stats are unchanged).</span>`;
   return {role,blurb,best,weak};
 }
 
@@ -905,6 +923,69 @@ function playerChangeHTML(p){
   return `<h3 style="margin-top:20px">What changed ${r.editing?'after editing':'after'} ${esc(r.opp)}</h3>${updItemHTML(it,false)}`;
 }
 
+/* ================= written player evaluation ================= */
+function evaluation(p,R){
+  const A=R.A, nm=esc(first(p.name)), full=esc(p.name), gp=p.ngp, g=k=>p.raw[k]/gp, rd=p.rawD;
+  const ppg=rd.pts/gp, rpg=rd.reb/gp, apg=g('ast'), spg=g('stl'), bpg=g('blk'), tpg=g('tov');
+  const rank=(fn,hi=true)=>{const v=fn(p);const arr=A.map(fn).filter(fin).sort((a,b)=>hi?b-a:a-b);return arr.indexOf(v)+1};
+  const ord=n=>n+(n%100>=11&&n%100<=13?'th':['th','st','nd','rd'][n%10]||'th');
+  const rk=(fn,label,hi=true)=>{const r=rank(fn,hi);return r>0&&r<=3?`${ord(r)} on the team in ${label}`:null};
+  const impRank=[...A].sort((a,b)=>b.imp-a.imp).indexOf(p)+1;
+  const tierWord={Franchise:'the centerpiece of this team',Core:'a core piece',Rotation:'a rotation player',Depth:'a depth piece'}[p.impTier]||'a depth piece';
+  const sa=p.raw.fga+.44*p.raw.fta, out=[];
+  const S=(title,body)=>out.push(`<div class="evsec"><h4>${title}</h4><p>${body}</p></div>`);
+
+  // Overview
+  const ranks=[rk(x=>x.rawD.pts/x.ngp,'scoring'),rk(x=>x.rawD.reb/x.ngp,'rebounding'),rk(x=>x.raw.ast/x.ngp,'assists'),rk(x=>(x.raw.stl+x.raw.blk)/x.ngp,'steals + blocks')].filter(Boolean);
+  S('Overview',`${full} grades out as ${tierWord}: importance <b>${p.imp}/100</b>, ${ord(impRank)} of ${A.length} players who have logged stats. He plays the <b>${p.prof.role.toLowerCase()}</b> role, averaging ${f1(ppg)} points, ${f1(rpg)} rebounds and ${f1(apg)} assists over ${gp} game${gp>1?'s':''}.`+
+    (ranks.length?` He is ${ranks.slice(0,3).join(', ')}.`:''));
+
+  // Offense
+  let off;
+  if(sa<3*gp&&apg<1.5)off=`${nm} has barely been involved offensively (${f1(p.poss/gp)} possessions used per game), so there is not much to judge yet.`;
+  else{
+    const eff=!fin(rd.ts)?'':rd.ts>=.62?'excellent':rd.ts>=.55?'efficient':rd.ts>=.48?'about average':'inefficient';
+    const diet=!fin(rd.tpar)?'':rd.tpar>=.6?'Most of his shots come from three':rd.tpar>=.35?'He mixes threes with work inside the arc':'He does most of his damage inside the arc';
+    off=`${eff?`His scoring has been <b>${eff}</b> (${pc(rd.ts)} true shooting${R.t&&fin(R.t.ts)?` vs. ${pc(R.t.ts)} for the team`:''})`:''}. `+
+      `${diet} (${p.raw.tpm}-${p.raw.tpa} from three, ${p.raw.fgm-p.raw.tpm}-${p.raw.fga-p.raw.tpa} on twos${p.raw.fta?`, ${p.raw.ftm}-${p.raw.fta} at the line`:''}). `+
+      (fin(p.vsAvg)?(p.vsAvg>=1?`He produces about ${f1(p.vsAvg/gp)} more points per game than an average teammate would on the same possessions.`:p.vsAvg<=-1?`He costs about ${f1(-p.vsAvg/gp)} points per game compared with an average teammate on the same possessions.`:'He scores at roughly the team-average rate per possession.'):'')+
+      (apg>=2?` As a passer he creates ${f1(p.created/gp-ppg)} extra points per game through assists${fin(rd.astto)?` with a ${f1(rd.astto)} assist-to-turnover ratio`:''}.`:'');
+  }
+  S('Offense',off);
+
+  // Defense & rebounding
+  const dparts=[];
+  if(spg>=1.5)dparts.push(`active hands (${f1(spg)} steals per game)`);
+  if(bpg>=1)dparts.push(`rim protection (${f1(bpg)} blocks per game)`);
+  if(g('oreb')>=2)dparts.push(`second-chance effort (${f1(g('oreb'))} offensive rebounds per game)`);
+  if(g('dreb')>=4)dparts.push(`finishing defensive possessions on the glass (${f1(g('dreb'))} defensive rebounds per game)`);
+  S('Defense & rebounding',dparts.length?`${nm} makes an impact with ${dparts.join(', ')}. `+(p.possPM>0?`He gains the team about ${f1(p.possPM/gp)} extra possessions per game (steals + offensive boards − turnovers).`:p.possPM<0?`He still gives away more possessions than he wins (${sg(p.possPM/gp)} per game), mostly through turnovers.`:'')
+    :`The box score doesn't show much defensive playmaking from ${nm} yet (${f1(spg)} steals, ${f1(bpg)} blocks, ${f1(rpg)} rebounds per game). Box scores miss a lot of on-ball and team defense, so this is the area where watching games matters most.`);
+
+  // Strengths & weaknesses
+  const st=p.prof.best.length?p.prof.best.map(b=>`<b>${b.chip.toLowerCase()}</b> (${b.ev})`).join(' and '):null;
+  S('Strengths & weaknesses',(st?`What he does best: ${st}. `:'No single skill stands out yet. ')+(p.prof.weak?`The clearest area to improve is ${p.prof.weak.txt}.`:`No glaring weakness shows up in his numbers${tpg>=2?`, though ${f1(tpg)} turnovers per game is worth watching`:''}.`));
+
+  // Comp
+  const c=p.comp;
+  if(c)S('NBA comp',`<b>${esc(c.name)}</b> (${c.tierName.toLowerCase()}): ${c.what}.${c.shared.length?` What they share: ${c.shared.map(k=>DIMLBL[k]).join(', ')}.`:''} The tier reflects where ${nm} ranks on this team, not a projection of NBA talent.`);
+
+  // Role & usage
+  const ind=p.imp>=85?`He should be on the floor in every key moment, and the offense should run through his strengths.`:
+    p.imp>=60?`He belongs in the starting group and in closing lineups.`:
+    p.imp>=35?`He is a solid rotation option who can start depending on matchups.`:
+    p.imp>=15?`He is best used in a defined bench role that leans on ${p.prof.best[0]?p.prof.best[0].chip.toLowerCase():'hustle and energy'}.`:
+    `He is fighting for minutes. A bigger sample would show whether he can earn a regular role.`;
+  S('How to use him',ind+(p.prof.weak?` Cleaning up ${p.prof.weak.chip.toLowerCase()} is the fastest way for him to earn a bigger role.`:''));
+
+  // Sample note
+  const notes=[];
+  if(gp<3)notes.push(`Based on only ${gp} game${gp>1?'s':''}, so expect this to change.`);
+  if(p.blowGp)notes.push(`${p.blowGp} of his ${gp} games ${p.blowGp>1?'were blowouts':'was a blowout'}; those count ${Math.round(state.settings.blowWeight*100)}% toward his importance, comp and role. The stats above are his real numbers.`);
+  if(notes.length)out.push(`<p class="hint" style="margin:8px 0 0">${notes.join(' ')}</p>`);
+  return out.join('');
+}
+
 /* ================= modal ================= */
 function openPlayer(num){
   const p=R.P.find(x=>String(x.num)===String(num));if(!p)return;
@@ -926,7 +1007,8 @@ function openPlayer(num){
     body=`<div class="two"><div><h3>Scouting report</h3><p class="blurb" style="margin:0">${p.prof.blurb}</p><div class="chips">${chips}</div>${chg}</div>
       <div class="grid" style="align-content:start"><div class="card"><h3>Importance</h3><div class="row">${ring(p.imp,74)}<div><div class="big">${p.imp} / 100</div>${tierTag(p.impTier)}<div class="hint" style="margin-top:4px">${pc(p.impRaw)} of team production</div></div></div></div>
       <div class="card"><h3>NBA comp</h3>${p.comp?`<div class="compcard"><div class="compav">${c.name.split(' ').map(w=>w[0]).join('').slice(0,2)}</div><div><div class="big">${esc(c.name)}</div><div style="margin-top:3px"><span class="tag ${TIERCLS[c.tier]}">${c.tierName}</span> <span class="hint">${c.sim}% profile match</span></div></div></div>
-      <p style="margin:10px 0 0;color:#dfe3ea;font-size:13px">Known for ${c.what}.${c.shared.length?` Shared traits: ${c.shared.map(k=>DIMLBL[k]).join(', ')}.`:' Closest overall fit on size and stat profile.'} <span class="hint">Comp tier follows his importance rank on your team (#${c.rank+1}).</span></p>`:'<p class="hint" style="margin:0">No comp yet.</p>'}</div></div></div>
+      <p style="margin:10px 0 0;color:#dfe3ea;font-size:13px">${c.what[0].toUpperCase()+c.what.slice(1)}.${c.shared.length?` Shared traits: ${c.shared.map(k=>DIMLBL[k]).join(', ')}.`:' Closest overall fit on size and stat profile.'} <span class="hint">Comp tier follows his importance rank on your team (#${c.rank+1}).</span></p>`:'<p class="hint" style="margin:0">No comp yet.</p>'}</div></div></div>
+      <h2>Player evaluation</h2><div class="card evcard">${evaluation(p,R)}</div>
       <h2>Basic</h2><div class="statgrid">${basic}</div><h2>Advanced</h2><div class="statgrid">${adv}</div><h2>Impact</h2><div class="statgrid">${imp}</div>
       ${spark?`<h2>Game Score by game</h2><div class="card">${spark}</div>`:''}
       <h2>Game log</h2><div class="tablewrap"><table><thead><tr><th>Game</th><th>MIN</th><th>PTS</th><th>FG</th><th>3PT</th><th>FT</th><th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>TOV</th><th>GmSc</th><th>FP</th></tr></thead><tbody>${log}</tbody></table></div>`;
