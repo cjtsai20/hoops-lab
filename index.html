@@ -560,7 +560,7 @@ const HDR={'#':'num','no':'num','num':'num','jersey':'num','player':'name','name
  'ast':'ast','a':'ast','apg':'ast*','stl':'stl','st':'stl','spg':'stl*','blk':'blk','b':'blk','bpg':'blk*','to':'tov','tov':'tov','tpg':'tov*','pf':'pf','f':'pf','pfpg':'pf*'};
 const normH=s=>s.toLowerCase().replace(/%/g,'pct').replace(/[\s.\-\/]/g,'');
 function parseBox(text){
-  const lines=text.split(/\r?\n/).map(l=>l.replace(/ /g,' ').replace(/\s+$/,''));
+  const lines=text.split(/\r?\n/).map(l=>{l=l.replace(/ /g,' ');if(!l.includes('\t')&&/\S {4,}/.test(l))l=l.replace(/ {4}/g,'\t');return l.replace(/ +$/,'')});
   const res={}, names={}, warn=[];
   let hdr=null;
   const flush=()=>{};
@@ -582,8 +582,11 @@ function parseBox(text){
     let cells=raw.includes('\t')?raw.split('\t').map(s=>s.trim()):tr.split(/\s{2,}/).map(s=>s.trim());
     let rec=null;
     if(hdr){
-      if(cells.length!==hdr.length)cells=cells.filter(c=>c!=='');
-      if(cells.length===hdr.length)rec=mapCells(cells,hdr);
+      const al=cells.slice();
+      while(al.length>hdr.length&&al[al.length-1]==='')al.pop();
+      if(raw.includes('\t'))while(al.length<hdr.length)al.push('');
+      if(al.length===hdr.length)rec=mapCells(al,hdr,true);
+      if(!rec){const f=cells.filter(c=>c!=='');if(f.length===hdr.length)rec=mapCells(f,hdr,false)}
     }
     if(!rec)rec=byCount(tr);
     if(!rec){warn.push(`Couldn't read the row for #${num}.`);continue}
@@ -603,14 +606,15 @@ function parseBox(text){
   }
   return {lines:out,names,warn};
 }
-function mapCells(cells,hdr){
+function mapCells(cells,hdr,blankZero){
   const r={};let perGame=false,gp=1;
   hdr.forEach((h,i)=>{if(!h)return;const v=cells[i];
     if(h==='name'){r._name=v.replace(/\*|\((?:R-?)?(?:Fr|So|Jr|Sr|Gr)\.?\)/gi,'').trim();return}
     if(h==='num')return;
     if(h.endsWith('P')){const m=String(v).match(/(\d+)\s*-\s*(\d+)/);if(!m)return;const a=+m[1],b=+m[2];
       if(h==='fgP'){r.fgm=a;r.fga=b}else if(h==='tpP'){r.tpm=a;r.tpa=b}else if(h==='ftP'){r.ftm=a;r.fta=b}else{r.oreb=a;r.dreb=b}return}
-    const n=parseFloat(v);if(!fin(n))return;
+    let n=parseFloat(v);
+    if(!fin(n)){if(blankZero&&/^\s*[-–—]?\s*$/.test(v??'')&&!['min','min*','gp','gs','pts','pts*'].includes(h))n=0;else return}
     if(h==='gp'){gp=n||1;r.gp=n;return}
     if(h.endsWith('*')){perGame=true;r[h.slice(0,-1)]=n;return}
     r[h]=n});
