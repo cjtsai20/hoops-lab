@@ -207,7 +207,8 @@ const SAMPLE={team:'My Team',out:[],changes:[],roster:[
   35:L([0,6,13,2,6,7,8,0,4,2,1,0,1,0]),45:L([0,0,1,0,1,0,0,0,0,0,0,0,0,0])}}]};
 
 let state=load();
-const ui={tab:'overview',sort:{key:'imp',dir:-1},view:'pergame',draft:null,msg:{}};
+const ui={tab:'overview',sort:{key:'imp',dir:-1},view:'pergame',draft:state.draft||null,msg:{}};
+function saveDraft(){state.draft=ui.draft;save()}
 function load(){try{const s=localStorage.getItem(LS_KEY);if(s){const o=JSON.parse(s);o.out=o.out||[];o.changes=o.changes||[];return o}}catch(e){}return JSON.parse(JSON.stringify(SAMPLE))}
 function save(){try{localStorage.setItem(LS_KEY,JSON.stringify(state))}catch(e){}}
 
@@ -596,8 +597,8 @@ function parseBox(text){
     if(r.twom!==undefined&&r.tpm!==undefined){r.fgm=r.fgm??(r.twom+r.tpm);r.fga=r.fga??(r.twoa+r.tpa)}
     if(r.reb!==undefined&&r.oreb!==undefined&&r.dreb===undefined)r.dreb=r.reb-r.oreb;
     if(r.reb!==undefined&&r.oreb===undefined&&r.dreb===undefined)r.dreb=r.reb;
-    K.forEach(k=>l[k]=fin(r[k])?Math.round(r[k]*10)/10:0);
-    if(fin(r.pts)&&fin(r.fgm)&&ptsOf(l)!==Math.round(r.pts))warn.push(`#${num}: listed ${r.pts} pts but shooting adds to ${ptsOf(l)}. Check the shooting columns.`);
+    K.forEach(k=>{if(fin(r[k]))l[k]=Math.round(r[k]*10)/10});
+    if(fin(r.pts))l._pts=Math.round(r.pts);
     out[num]=l;
   }
   return {lines:out,names,warn};
@@ -670,7 +671,7 @@ function vOverview(){
     const rows=A.map(p=>({p,v:fn(p)})).filter(x=>fin(x.v)).sort((a,b)=>b.v-a.v).slice(0,5);
     const mx=Math.max(1e-9,...rows.map(r=>r.v));
     return `<div class="card board"><h3>${title}</h3><div class="hint" style="margin:-6px 0 8px">${sub}</div><ol>${rows.map((r,i)=>`<li data-p="${r.p.num}"><span class="rk">${i+1}</span><span class="nm">${esc(r.p.name)}</span><span class="val">${fmt(r.v)}</span><span class="bar"><i style="width:${clamp(r.v/mx)*100}%"></i></span></li>`).join('')}</ol></div>`}).join('');
-  return `<h1>${esc(state.team)}</h1><p class="sub">${nG} game${nG>1?'s':''} · ${A.length} players with stats · ${state.roster.length} on the roster</p>${notice}${latestCard()}
+  return `<h1>${esc(state.team)}</h1><p class="sub">${nG} game${nG>1?'s':''} · ${A.length} players with stats · ${state.roster.length} on the roster</p>${notice}${draftHasData(state.draft)&&state.draft.idx===null?`<div class="notice">You have a box score in progress (${draftCoverage(state.draft).filter(c=>c.state==='full'&&c.name!=='Minutes').length} of 4 stat groups in). <a href="#data" data-tabgo="data" style="color:var(--gold);font-weight:800">Finish it on the Data tab →</a></div>`:''}${latestCard()}
   <div class="grid kpis">${kp}</div><h2>Leaderboards</h2><div class="grid boards">${boards}</div>`;
 }
 function vPlayers(){
@@ -739,8 +740,10 @@ function vData(){
   <div class="card"><h3>Team</h3><div class="row"><input type="text" id="teamIn" value="${esc(state.team)}" style="width:280px"><button class="btn" id="saveTeam">Save name</button></div></div>
   <h2>${d.idx===null?'Add a game':'Edit game: '+esc(d.opp||'')}</h2>
   <div class="card"><div class="row" style="margin-bottom:12px"><input type="text" id="gOpp" placeholder="Opponent" value="${esc(d.opp)}"><input type="date" id="gDate" value="${esc(d.date)}"><input type="number" id="gOppPts" placeholder="Opp. score (optional)" value="${d.oppPts??''}" style="width:190px"></div>
-  <h3 style="margin-top:6px">Paste a box score</h3><p class="hint" style="margin-top:-4px">Copy the stat tables from the stats site and paste them here (shooting, rebounding and other tables can go in together). Rows are matched by jersey number. A single game's box score works best; season-total tables will be imported as one game.</p>
-  <textarea id="boxPaste" placeholder="Paste box score tables here"></textarea><div class="row" style="margin-top:8px"><button class="btn" id="parseBox">Fill grid from paste</button></div>${m('parse')}
+  <h3 style="margin-top:6px">Paste box score tables</h3><p class="hint" style="margin-top:-4px">Paste one table at a time (or all at once). Each paste fills in just the stats that table has and keeps everything you pasted before. Your progress is saved, so you can paste the shooting table now and the rebounding table after a refresh. Rows are matched by jersey number.</p>
+  <div class="row" style="gap:8px;margin:2px 0 10px">${draftCoverage(d).map(c=>`<span class="tag ${c.state==='full'?'ok':c.state==='part'?'':'g'}" title="${esc(c.lbl)}">${c.state==='full'?'✓':c.state==='part'?'◐':'○'} ${c.name}</span>`).join('')}
+    ${draftHasData(d)&&d.idx===null?'<span class="hint" style="margin-left:6px">Draft saved</span><button class="btn" id="discardDraft" style="padding:4px 10px;font-size:12px">Discard draft</button>':''}</div>
+  <textarea id="boxPaste" placeholder="Paste a table here: it fills in automatically"></textarea><div class="row" style="margin-top:8px"><button class="btn" id="parseBox">Add pasted table</button></div>${m('parse')}
   <h3 style="margin-top:18px">Box score</h3><div class="tablewrap gridin"><table><thead><tr><th>Player</th>${K.map(k=>`<th>${KL[k]}</th>`).join('')}<th>PTS</th></tr></thead><tbody>${gridRows}</tbody></table></div>
   <p class="hint">FGM/FGA include threes. Leave a row blank if the player didn't play. Points are calculated.</p>
   <div class="row"><button class="btn pri" id="saveGame">${d.idx===null?'Save game':'Save changes'}</button>${d.idx!==null?'<button class="btn" id="cancelEdit">Cancel</button>':''}<button class="btn" id="clearGrid">Clear grid</button></div>${m('game')}</div>
@@ -752,12 +755,50 @@ function vData(){
   <h2>Backup</h2><div class="card row"><button class="btn" id="exportBtn">Export JSON</button><label class="btn">Import JSON<input type="file" id="importFile" accept=".json" hidden></label><button class="btn danger" id="resetBtn">Reset to sample data</button>${m('backup')}</div>`;
 }
 function newDraft(){return {idx:null,opp:'',date:'',oppPts:null,lines:{}}}
+const GROUPS=[['Shooting',['fgm','fga','tpm','tpa','ftm','fta'],'FG · 3PT · FT'],['Rebounds',['oreb','dreb'],'OREB · DREB'],
+  ['Playmaking & D',['ast','stl','blk','tov'],'AST · STL · BLK · TOV'],['Fouls',['pf'],'PF'],['Minutes',['min'],'optional']];
+function draftCoverage(d){
+  const L=Object.values(d.lines||{});
+  return GROUPS.map(([name,keys,lbl])=>{const have=keys.filter(k=>L.some(l=>l[k]!==undefined));
+    return {name,lbl,state:have.length===keys.length?'full':have.length?'part':'none',missing:keys.filter(k=>!have.includes(k)).map(k=>KL[k])}});
+}
+function draftHasData(d){return d&&Object.values(d.lines||{}).some(l=>K.some(k=>l[k]!==undefined))}
+function applyPaste(text){
+  if(!ui.draft)ui.draft=newDraft();
+  if($('#gOpp'))readDraftHead();
+  const r=parseBox(text);const nums=Object.keys(r.lines);
+  if(!nums.length)return ['err','No player rows found in that paste. Include the rows with jersey numbers (and the header row if you can).'];
+  const added=[],got=new Set();
+  for(const [num,l] of Object.entries(r.lines)){
+    let key=num;
+    if(!state.roster.some(x=>String(x.num)===String(num))){
+      const last=(r.names[num]||'').split(/[ ,.]+/).filter(Boolean).pop()?.toLowerCase();
+      const hit=last&&state.roster.find(x=>x.name.toLowerCase().split(' ').pop()===last);
+      if(hit)key=hit.num;else{state.roster.push({num:+num,name:r.names[num]||('Player '+num),cls:'',pos:'',h:null});added.push('#'+num)}
+    }
+    Object.keys(l).forEach(k=>{if(k!=='_pts')got.add(k)});
+    ui.draft.lines[key]=Object.assign(ui.draft.lines[key]||{},l);
+  }
+  const warn=[...r.warn];
+  for(const [num,l] of Object.entries(ui.draft.lines)){
+    if(l._pts!==undefined&&['fgm','tpm','ftm'].every(k=>l[k]!==undefined)){const p=ptsOf(l);if(p!==l._pts)warn.push(`#${num}: listed ${l._pts} pts but shooting adds to ${p}.`)}
+  }
+  saveDraft();
+  const gotG=GROUPS.filter(([name,keys])=>name!=='Minutes'&&keys.some(k=>got.has(k))).map(g=>g[0]);
+  const cov=draftCoverage(ui.draft).filter(c=>c.name!=='Minutes'&&c.state!=='full');
+  let msg=`Added ${gotG.length?gotG.join(' + '):'stats'} for ${nums.length} players.`;
+  msg+=cov.length?` Still missing: ${cov.map(c=>c.state==='part'?`${c.name} (${c.missing.join(', ')})`:c.name).join(', ')}. Paste the next table.`:' All stats are in. Check the grid, then Save game.';
+  if(added.length)msg+=` Added to roster: ${added.join(', ')}.`;
+  if(warn.length)msg+=' '+warn.join(' ');
+  return [warn.length?'warn':cov.length?'ok':'ok',msg];
+}
 function readDraftHead(){const d=ui.draft;d.opp=$('#gOpp').value.trim();d.date=$('#gDate').value;const op=$('#gOppPts').value;d.oppPts=op===''?null:+op}
 function wireData(){
   const app=$('#app');
-  app.querySelectorAll('[data-gl]').forEach(inp=>inp.addEventListener('input',()=>{const n=inp.dataset.gl,k=inp.dataset.k;ui.draft.lines[n]=ui.draft.lines[n]||{};ui.draft.lines[n][k]=+inp.value||0;
+  app.querySelectorAll('[data-gl]').forEach(inp=>inp.addEventListener('input',()=>{const n=inp.dataset.gl,k=inp.dataset.k;ui.draft.lines[n]=ui.draft.lines[n]||{};if(inp.value==='')delete ui.draft.lines[n][k];else ui.draft.lines[n][k]=+inp.value||0;saveDraft();
     const l=ui.draft.lines[n];app.querySelector(`[data-ptsfor="${n}"]`).textContent=ptsOf({fgm:l.fgm||0,tpm:l.tpm||0,ftm:l.ftm||0})||''}));
-  ['gOpp','gDate','gOppPts'].forEach(id=>$('#'+id).addEventListener('input',readDraftHead));
+  ['gOpp','gDate','gOppPts'].forEach(id=>$('#'+id).addEventListener('input',()=>{readDraftHead();saveDraft()}));
+  const bp=$('#boxPaste');bp.addEventListener('paste',()=>setTimeout(()=>{if(!bp.value.trim())return;ui.msg.parse=applyPaste(bp.value);render();const nb=$('#boxPaste');if(nb)nb.focus()},0));
   app.querySelectorAll('[data-rf]').forEach(inp=>inp.addEventListener('change',()=>{const r=state.roster[+inp.closest('tr').dataset.ri],f=inp.dataset.rf;
     if(f==='num'){const old=r.num,nw=+inp.value;if(!nw&&nw!==0)return;state.games.forEach(g=>{if(g.lines[old]){g.lines[nw]=g.lines[old];delete g.lines[old]}});r.num=nw}
     else if(f==='h'){const h=inp.value.match(/(\d)\s*['’]?\s*(\d{1,2})?/);r.h=h?(+h[1])*12+(+(h[2]||0)):null}
@@ -890,22 +931,8 @@ document.addEventListener('click',e=>{
   const th=t.closest('[data-sort]');if(th){const k=th.dataset.sort;ui.sort=ui.sort.key===k?{key:k,dir:-ui.sort.dir}:{key:k,dir:-1};render();return}
   const ob=t.closest('[data-out]');if(ob){const n=+ob.dataset.out;state.out=state.out.includes(n)?state.out.filter(x=>x!==n):[...state.out,n];save();render();return}
   if(t.id==='saveTeam'){state.team=$('#teamIn').value.trim()||'My Team';save();render();return}
-  if(t.id==='parseBox'){
-    readDraftHead();const r=parseBox($('#boxPaste').value);const n=Object.keys(r.lines).length;
-    if(!n){ui.msg.parse=['err','No player rows found. Paste the table rows including jersey numbers.'];render();return}
-    const added=[];
-    for(const [num,l] of Object.entries(r.lines)){
-      let key=num;
-      if(!state.roster.some(x=>String(x.num)===String(num))){
-        const last=(r.names[num]||'').split(/[ ,.]+/).filter(Boolean).pop()?.toLowerCase();
-        const hit=last&&state.roster.find(x=>x.name.toLowerCase().split(' ').pop()===last);
-        if(hit)key=hit.num;else{state.roster.push({num:+num,name:r.names[num]||('Player '+num),cls:'',pos:'',h:null});added.push('#'+num)}
-      }
-      ui.draft.lines[key]=Object.assign(ui.draft.lines[key]||{},l);
-    }
-    save();
-    ui.msg.parse=[r.warn.length?'warn':'ok',`Filled ${n} player rows.`+(added.length?` Added to roster: ${added.join(', ')} (set their heights below).`:'')+(r.warn.length?' '+r.warn.join(' '):'')+' Review the grid, then Save.'];
-    render();return}
+  if(t.id==='parseBox'){ui.msg.parse=applyPaste($('#boxPaste').value);render();return}
+  if(t.id==='discardDraft'){if(confirm('Discard the stats pasted so far?')){ui.draft=newDraft();state.draft=null;save();ui.msg={};render()}return}
   if(t.id==='saveGame'){
     readDraftHead();const d=ui.draft;const lines={};
     for(const [n,l] of Object.entries(d.lines)){const c={};K.forEach(k=>c[k]=+l[k]||0);if(K.some(k=>c[k]>0)){
@@ -917,10 +944,10 @@ document.addEventListener('click',e=>{
     state.games.sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999'));
     const rep=diffReport(before,analyze(),g,editing);
     state.changes=[rep,...(state.changes||[])].slice(0,20);
-    save();ui.draft=newDraft();ui.msg={game:['ok',`Saved ${esc(g.opp)}.`]};ui.tab='updates';location.hash='updates';render();window.scrollTo(0,0);return}
-  if(t.id==='cancelEdit'){ui.draft=newDraft();ui.msg={};render();return}
-  if(t.id==='clearGrid'){ui.draft.lines={};render();return}
-  const eg=t.closest('[data-editg]');if(eg){const i=+eg.dataset.editg,g=state.games[i];ui.draft={idx:i,opp:g.opp,date:g.date||'',oppPts:g.oppPts,lines:JSON.parse(JSON.stringify(g.lines))};ui.msg={};render();window.scrollTo(0,0);return}
+    ui.draft=newDraft();state.draft=null;save();ui.msg={game:['ok',`Saved ${esc(g.opp)}.`]};ui.tab='updates';location.hash='updates';render();window.scrollTo(0,0);return}
+  if(t.id==='cancelEdit'){ui.draft=newDraft();state.draft=null;save();ui.msg={};render();return}
+  if(t.id==='clearGrid'){ui.draft.lines={};saveDraft();render();return}
+  const eg=t.closest('[data-editg]');if(eg){const i=+eg.dataset.editg,g=state.games[i];ui.draft={idx:i,opp:g.opp,date:g.date||'',oppPts:g.oppPts,lines:JSON.parse(JSON.stringify(g.lines))};saveDraft();ui.msg={};render();window.scrollTo(0,0);return}
   const dg=t.closest('[data-delg]');if(dg){const i=+dg.dataset.delg;if(confirm(`Delete ${state.games[i].opp}?`)){state.games.splice(i,1);save();render()}return}
   const dr=t.closest('[data-delr]');if(dr){const i=+dr.closest('tr').dataset.ri;if(confirm(`Remove ${state.roster[i].name} from the roster?`)){state.roster.splice(i,1);save();render()}return}
   if(t.id==='addPlayer'){const used=new Set(state.roster.map(r=>r.num));let n=0;while(used.has(n))n++;state.roster.push({num:n,name:'New player',cls:'',pos:'',h:null});save();render();return}
@@ -928,7 +955,7 @@ document.addEventListener('click',e=>{
     let up=0,ad=0;rs.forEach(r=>{const ex=state.roster.find(x=>x.num===r.num);if(ex){ex.name=r.name||ex.name;ex.cls=r.cls||ex.cls;ex.pos=r.pos||ex.pos;ex.h=r.h||ex.h;up++}else{state.roster.push(r);ad++}});
     save();ui.msg.roster=['ok',`Roster merged: ${ad} added, ${up} updated.`];render();return}
   if(t.id==='exportBtn'){const b=new Blob([JSON.stringify(state,null,1)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=(state.team||'team').replace(/\W+/g,'_')+'_hoopslab.json';a.click();return}
-  if(t.id==='resetBtn'){if(confirm('Replace all data with the sample team?')){state=JSON.parse(JSON.stringify(SAMPLE));save();ui.draft=null;ui.msg={};render()}return}
+  if(t.id==='resetBtn'){if(confirm('Replace all data with the sample team?')){state=JSON.parse(JSON.stringify(SAMPLE));save();ui.draft=newDraft();ui.msg={};render()}return}
 });
 document.addEventListener('change',e=>{if(e.target.id==='importFile'){const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const o=JSON.parse(rd.result);if(!o.roster||!o.games)throw 0;o.out=o.out||[];o.changes=o.changes||[];state=o;save();ui.msg={backup:['ok','Imported.']}}catch(err){ui.msg={backup:['err','That file is not a Hoops Lab export.']}}render()};rd.readAsText(f)}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape')$('#scrim').classList.remove('open')});
